@@ -85,11 +85,18 @@
                     </a-space>
                 </template>
                 <template v-if="column.key === 'price'">
-                    <a-tag 
-                        :color="((record.prices?.input || 0) > 0 || (record.prices?.output || 0) > 0 || (record.prices?.cache_read || 0) > 0) ? 'blue' : 'default'"
-                        :style="{ color: ((record.prices?.input || 0) > 0 || (record.prices?.output || 0) > 0 || (record.prices?.cache_read || 0) > 0) ? undefined : '#999' }"
+                    <a-tooltip
+                        v-if="isTidalModel(record)"
+                        :title="tidalWindowsTooltip(record)"
                     >
-                        {{ ((record.prices?.input || 0) > 0 || (record.prices?.output || 0) > 0 || (record.prices?.cache_read || 0) > 0) ? '已配置' : '未配置' }}
+                        <a-tag color="geekblue">潮汐计价 · {{ tidalWindowCount(record) }} 时段</a-tag>
+                    </a-tooltip>
+                    <a-tag
+                        v-else
+                        :color="hasFlatPrice(record) ? 'blue' : 'default'"
+                        :style="{ color: hasFlatPrice(record) ? undefined : '#999' }"
+                    >
+                        {{ hasFlatPrice(record) ? '已配置' : '未配置' }}
                     </a-tag>
                 </template>
                 <template v-if="column.key === 'created_at'">
@@ -171,6 +178,7 @@ import { useResourceTable } from '@/composables/useResourceTable';
 import { useTenantStore } from '@/stores/tenant';
 import { useAppStore } from '@/stores/app';
 import { formatDate } from '@/utils/format';
+import { summarizeWindows } from '@/utils/tidalWindow';
 import { normalizeListResponse } from '@/utils/listResponse';
 import DialogForm from './DialogForm.vue';
 import DialogTest from '@/views/Vendor/DialogTest.vue';
@@ -191,6 +199,29 @@ function isSharedModel(record: Model): boolean {
         && typeof record.tenant_id === 'number'
         && myTenantId.value !== null
         && record.tenant_id !== myTenantId.value;
+}
+
+// 定价策略展示：潮汐模型显示「潮汐 · N 时段」标记（悬浮时段明细），固定价按费率判已配置
+function isTidalModel(record: Model): boolean {
+    return record.prices?.strategy === 'tidal';
+}
+
+function tidalWindowCount(record: Model): number {
+    const config = record.prices?.price_config;
+    return config && 'windows' in config ? config.windows?.length ?? 0 : 0;
+}
+
+function tidalWindowsTooltip(record: Model): string {
+    const config = record.prices?.price_config;
+    return summarizeWindows(config && 'windows' in config ? config.windows ?? [] : []);
+}
+
+function hasFlatPrice(record: Model): boolean {
+    const config = record.prices?.price_config;
+    if (!config || 'windows' in config) {
+        return false;
+    }
+    return (config.input || 0) > 0 || (config.output || 0) > 0 || (config.cache_read || 0) > 0;
 }
 
 const { loading, data, pagination, searchForm, loadData, handleSearch, handleReset, handleTableChange } = useResourceTable<Model, ModelQuery>({

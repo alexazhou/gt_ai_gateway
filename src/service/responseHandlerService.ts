@@ -382,9 +382,11 @@ async function settleStreamResult(
         const normalizedUsage = usageUtils.normalizeUsage(usageFormat, rawUsage);
         const usageJson = usageUtils.serializeStoredUsage(normalizedUsage?.recordUsage ?? null);
         const cost = normalizedUsage
-            ? usageUtils.calculateCost(model, normalizedUsage.promptTokens, normalizedUsage.outputTokens, normalizedUsage.cacheReadTokens)
+            ? usageUtils.calculateCost(model, normalizedUsage.promptTokens, normalizedUsage.outputTokens, normalizedUsage.cacheReadTokens, record.created_at)
             : 0;
         const firstTokenTime = accumulator.getFirstTokenTime();
+        // 潮汐计价对账标识：命中时段时附带时段名（flat / 未命中不附带）
+        const pricingWindow = model.getPricingConfig().resolve(record.created_at).window;
 
         // 计费开关在事务外取（结算事务内不做额外 I/O），root 不扣费
         const chargeUserId = cost > 0 && user.type !== "root" && await configService.isModuleBillingEnabled()
@@ -409,6 +411,7 @@ async function settleStreamResult(
                 details: {
                     status: SgRecordStatus.SUCCESS,
                     cost,
+                    ...(pricingWindow ? { pricing_window: pricingWindow.name ?? "" } : {}),
                     ...stopReasonSourceUtil.stopReasonDetailsForConverter(converter),
                 },
             },
@@ -634,7 +637,7 @@ export async function handleNonStreamResponse(
 
     const usageJson = normalizedUsage ? usageUtils.serializeStoredUsage(normalizedUsage.recordUsage) : null;
     const cost = normalizedUsage
-        ? usageUtils.calculateCost(model, normalizedUsage.promptTokens, normalizedUsage.outputTokens, normalizedUsage.cacheReadTokens)
+        ? usageUtils.calculateCost(model, normalizedUsage.promptTokens, normalizedUsage.outputTokens, normalizedUsage.cacheReadTokens, record.created_at)
         : 0;
 
     // 2xx 全算成功：只看 === 200 会把 201/202/204 等合法 2xx 上游记成 FAILED（失败率虚高、误触发告警）
@@ -642,6 +645,10 @@ export async function handleNonStreamResponse(
     const recordStatus = isSuccessStatus ? SgRecordStatus.SUCCESS : SgRecordStatus.FAILED;
     // 非流式：首 token 时间 = 整体响应耗时
     const endedAt = Date.now();
+    // 潮汐计价对账标识：成功且命中时段时附带时段名（flat / 未命中不附带）
+    const pricingWindow = recordStatus === SgRecordStatus.SUCCESS
+        ? model.getPricingConfig().resolve(record.created_at).window
+        : null;
 
     // 计费开关在事务外取（结算事务内不做额外 I/O），root / 失败请求不扣费
     const chargeUserId = recordStatus === SgRecordStatus.SUCCESS
@@ -668,6 +675,7 @@ export async function handleNonStreamResponse(
                 status: recordStatus,
                 upstream_status: statusCode,
                 ...(recordStatus === SgRecordStatus.SUCCESS ? { cost } : {}),
+                ...(pricingWindow ? { pricing_window: pricingWindow.name ?? "" } : {}),
                 // 失败记录没有可谈的 stop_reason 来源，只在成功时落标记
                 ...(recordStatus === SgRecordStatus.SUCCESS
                     ? stopReasonSourceUtil.stopReasonDetailsForConverter(converter)

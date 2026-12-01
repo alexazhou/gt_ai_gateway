@@ -59,8 +59,8 @@ describe("Billing API", () => {
             expect(response.status).toBe(200);
             expect(response.body).toHaveProperty("id");
             expect(response.body.name).toBe("gpt-3.5-turbo-billing");
-            expect(response.body.prices.input).toBe(0.5);
-            expect(response.body.prices.output).toBe(1.5);
+            expect(response.body.prices.price_config.input).toBe(0.5);
+            expect(response.body.prices.price_config.output).toBe(1.5);
 
             modelId = response.body.id;
             modelConfig = response.body;
@@ -95,8 +95,8 @@ describe("Billing API", () => {
             );
 
             expect(response.status).toBe(200);
-            expect(response.body.prices.input).toBe(1.0);
-            expect(response.body.prices.output).toBe(2.0);
+            expect(response.body.prices.price_config.input).toBe(1.0);
+            expect(response.body.prices.price_config.output).toBe(2.0);
             modelConfig = response.body;
         });
 
@@ -108,8 +108,8 @@ describe("Billing API", () => {
 
             expect(response.status).toBe(200);
             expect(response.body).toHaveProperty("prices");
-            expect(response.body.prices.input).toBe(1.0);
-            expect(response.body.prices.output).toBe(2.0);
+            expect(response.body.prices.price_config.input).toBe(1.0);
+            expect(response.body.prices.price_config.output).toBe(2.0);
         });
 
         it("should list models with pricing fields", async () => {
@@ -121,8 +121,8 @@ describe("Billing API", () => {
             expect(response.status).toBe(200);
             const model = response.body.list.find((m: any) => m.id === modelId);
             expect(model).toBeDefined();
-            expect(model.prices.input).toBe(1.0);
-            expect(model.prices.output).toBe(2.0);
+            expect(model.prices.price_config.input).toBe(1.0);
+            expect(model.prices.price_config.output).toBe(2.0);
         });
     });
 
@@ -463,6 +463,121 @@ describe("Billing API", () => {
             );
             expect(paidBlocked.status).toBe(400);
             expect(paidBlocked.body.error.message).toBe("Insufficient balance");
+        });
+    });
+
+    describe("Tidal Billing Flow", () => {
+        it("bills tidal requests by the matched window rates and tags the activity", async () => {
+            // 恒命中时段（不设 condition）：不依赖真实时间的确定性用例
+            const tidalModel = await requestHelper.post(
+                "/model/create.json",
+                {
+                    ...modelFixtures.createRandomModel(openaiVendorId, "tidal-always-hit"),
+                    prices: {
+                        strategy: "tidal",
+                        price_config: { windows: [{ name: "全天", rates: { input: 2, output: 4 } }] },
+                    },
+                },
+                adminToken,
+            );
+            expect(tidalModel.status).toBe(200);
+
+            const user = await requestHelper.post(
+                "/user/create.json",
+                mockHelper.generateUser(),
+                adminToken,
+            );
+
+            // 预检不做透支：命中时段的计费请求同样要求余额覆盖最小可计费成本，先充值再发起
+            const recharged = await requestHelper.post(
+                `/user/${user.body.id}/balance/adjust.json`,
+                { amount: 0.001, type: "recharge", remark: "tidal precheck seed" },
+                adminToken,
+            );
+            expect(recharged.status).toBe(200);
+
+            const response = await requestHelper.post(
+                "/llm/v1/chat/completions",
+                mockHelper.generateOpenAIChatRequest({ model: "tidal-always-hit", stream: false }),
+                user.body.token,
+            );
+            expect(response.status).toBe(200);
+
+            // mock 非流式 usage：prompt 10 / output 15 → (10/1e6)*2 + (15/1e6)*4 = 80 微元
+            const userAfter = await requestHelper.get(`/user/${user.body.id}`, adminToken);
+            expect(userAfter.body.balance).toBe(0.001 * 1_000_000 - 80);
+
+            const records = await requestHelper.get(
+                `/record/list.json?model_ids=${tidalModel.body.id}`,
+                adminToken,
+            );
+            expect(records.body.total).toBe(1);
+            expect(records.body.list[0].cost).toBe(80);
+
+            // 对账标识：潮汐命中的 RESULT 活动附带时段名
+            const activity = await requestHelper.get(
+                `/record/${records.body.list[0].id}/activity.json`,
+                adminToken,
+            );
+            const resultEntry = activity.body.activities.find((a: any) => a.stage === "result");
+            expect(resultEntry.details.pricing_window).toBe("全天");
+        });
+
+        it("treats unmatched windows as free (skips precheck, zero cost, no window tag)", async () => {
+            // 恒不命中时段：days 取「今天之外的星期」，同样不依赖真实时间
+            const otherDay = (new Date().getDay() + 1) % 7;
+            const tidalModel = await requestHelper.post(
+                "/model/create.json",
+                {
+                    ...modelFixtures.createRandomModel(openaiVendorId, "tidal-never-hit"),
+                    prices: {
+                        strategy: "tidal",
+                        price_config: { windows: [{ condition: { days: [otherDay] }, rates: { input: 5 } }] },
+                    },
+                },
+                adminToken,
+            );
+            expect(tidalModel.status).toBe(200);
+
+            const user = await requestHelper.post(
+                "/user/create.json",
+                mockHelper.generateUser(),
+                adminToken,
+            );
+
+            // 管理端负向调整制造"已有欠费"的用户（请求路径不放行透支，欠费由运维调整产生）
+            const adjusted = await requestHelper.post(
+                `/user/${user.body.id}/balance/adjust.json`,
+                { amount: -1, type: "adjustment", remark: "force negative balance" },
+                adminToken,
+            );
+            expect(adjusted.status).toBe(200);
+            const userAfter = await requestHelper.get(`/user/${user.body.id}`, adminToken);
+            expect(userAfter.body.balance).toBeLessThan(0);
+
+            // 未命中时段 → 该请求按免费模型处理：负余额不拦截、不计费
+            const free = await requestHelper.post(
+                "/llm/v1/chat/completions",
+                mockHelper.generateOpenAIChatRequest({ model: "tidal-never-hit", stream: false }),
+                user.body.token,
+            );
+            expect(free.status).toBe(200);
+            const userAfter2 = await requestHelper.get(`/user/${user.body.id}`, adminToken);
+            expect(userAfter2.body.balance).toBe(userAfter.body.balance);
+
+            // 记录 cost = 0，且 RESULT 不附带 pricing_window（未命中）
+            const records = await requestHelper.get(
+                `/record/list.json?model_ids=${tidalModel.body.id}`,
+                adminToken,
+            );
+            expect(records.body.total).toBe(1);
+            expect(records.body.list[0].cost).toBe(0);
+            const activity = await requestHelper.get(
+                `/record/${records.body.list[0].id}/activity.json`,
+                adminToken,
+            );
+            const resultEntry = activity.body.activities.find((a: any) => a.stage === "result");
+            expect(resultEntry.details).not.toHaveProperty("pricing_window");
         });
     });
 });

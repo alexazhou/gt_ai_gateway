@@ -119,7 +119,7 @@ describe("Model API (Negative)", () => {
             );
 
             expect(response.status).toBe(200);
-            expect(response.body.prices.input).toBe(0);
+            expect(response.body.prices.price_config.input).toBe(0);
         });
 
         it("should accept the minimum price (0.0001)", async () => {
@@ -134,7 +134,115 @@ describe("Model API (Negative)", () => {
             );
 
             expect(response.status).toBe(200);
-            expect(response.body.prices.input).toBe(0.0001);
+            expect(response.body.prices.price_config.input).toBe(0.0001);
+        });
+    });
+
+    describe("POST /model/create.json (tidal pricing validation)", () => {
+        // 潮汐 / 二键结构的价格校验矩阵（结构归一与拒绝规则见 ModelPricingConfig）
+        const withPrices = (prices: Record<string, unknown>, name: string) => ({
+            ...modelFixtures.createRandomModel(existingVendorId, name),
+            prices,
+        });
+
+        it("should reject unknown strategy", async () => {
+            const response = await requestHelper.post(
+                "/model/create.json",
+                withPrices({ strategy: "tiered", price_config: {} }, "bad-strategy-model"),
+                adminToken,
+            );
+
+            expect(response.status).toBe(400);
+            expect(response.body.error).toContain("Invalid prices.strategy");
+        });
+
+        it("should reject strategy without price_config", async () => {
+            const response = await requestHelper.post(
+                "/model/create.json",
+                withPrices({ strategy: "flat" }, "no-price-config-model"),
+                adminToken,
+            );
+
+            expect(response.status).toBe(400);
+            expect(response.body.error).toContain("price_config");
+        });
+
+        it("should reject strategy mixed with top-level price keys", async () => {
+            const response = await requestHelper.post(
+                "/model/create.json",
+                withPrices({ strategy: "flat", price_config: {}, input: 1 }, "mixed-price-keys-model"),
+                adminToken,
+            );
+
+            expect(response.status).toBe(400);
+            expect(response.body.error).toContain("top-level price keys");
+        });
+
+        it("should reject empty windows", async () => {
+            const response = await requestHelper.post(
+                "/model/create.json",
+                withPrices({ strategy: "tidal", price_config: { windows: [] } }, "empty-windows-model"),
+                adminToken,
+            );
+
+            expect(response.status).toBe(400);
+            expect(response.body.error).toContain("windows");
+        });
+
+        it("should reject invalid condition.start format", async () => {
+            const response = await requestHelper.post(
+                "/model/create.json",
+                withPrices({
+                    strategy: "tidal",
+                    price_config: { windows: [{ condition: { start: "9:00", end: "12:00" }, rates: { input: 1 } }] },
+                }, "bad-start-model"),
+                adminToken,
+            );
+
+            expect(response.status).toBe(400);
+            expect(response.body.error).toContain("condition.start");
+        });
+
+        it("should reject cross-midnight windows", async () => {
+            const response = await requestHelper.post(
+                "/model/create.json",
+                withPrices({
+                    strategy: "tidal",
+                    price_config: { windows: [{ condition: { start: "22:00", end: "06:00" }, rates: { input: 1 } }] },
+                }, "cross-midnight-model"),
+                adminToken,
+            );
+
+            expect(response.status).toBe(400);
+            expect(response.body.error).toContain("cross-midnight");
+        });
+
+        it("should reject out-of-range days", async () => {
+            const response = await requestHelper.post(
+                "/model/create.json",
+                withPrices({
+                    strategy: "tidal",
+                    price_config: { windows: [{ condition: { days: [0, 7] }, rates: { input: 1 } }] },
+                }, "bad-days-model"),
+                adminToken,
+            );
+
+            expect(response.status).toBe(400);
+            expect(response.body.error).toContain("condition.days");
+        });
+
+        it("should reject window rates below the minimum", async () => {
+            const response = await requestHelper.post(
+                "/model/create.json",
+                withPrices({
+                    strategy: "tidal",
+                    price_config: { windows: [{ rates: { input: 0.00001 } }] },
+                }, "cheap-window-model"),
+                adminToken,
+            );
+
+            expect(response.status).toBe(400);
+            expect(response.body.error).toContain("Price");
         });
     });
 

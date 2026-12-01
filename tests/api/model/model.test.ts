@@ -501,6 +501,78 @@ describe("Model API (Positive)", () => {
         });
     });
 
+    describe("Tidal Pricing", () => {
+        const tidalPrices = {
+            strategy: "tidal",
+            price_config: {
+                windows: [
+                    { name: "工作日峰时", condition: { days: [1, 2, 3, 4, 5], start: "09:00", end: "12:00" }, rates: { input: 1.5, output: 3, cache_read: 0.15 } },
+                    { name: "夜谷", condition: { days: [1, 2, 3, 4, 5], start: "22:00", end: "24:00" }, rates: { input: 0.5, output: 1 } },
+                    { name: "其余时段", rates: { input: 1, output: 2 } },
+                ],
+            },
+        };
+
+        it("should create a tidal model and echo the two-key structure", async () => {
+            const modelData = {
+                ...modelFixtures.createRandomModel(openaiVendorId, "tidal-pricing-model"),
+                prices: tidalPrices,
+            };
+            const response = await requestHelper.post(
+                "/model/create.json",
+                modelData,
+                adminToken,
+            );
+
+            expect(response.status).toBe(200);
+            expect(response.body.prices).toEqual(tidalPrices);
+        });
+
+        it("should read and list tidal models with windows preserved", async () => {
+            const createResponse = await requestHelper.post(
+                "/model/create.json",
+                {
+                    ...modelFixtures.createRandomModel(openaiVendorId, "tidal-read-model"),
+                    prices: tidalPrices,
+                },
+                adminToken,
+            );
+            const modelId = createResponse.body.id;
+
+            const detail = await requestHelper.get(`/model/${modelId}`, adminToken);
+            expect(detail.status).toBe(200);
+            expect(detail.body.prices).toEqual(tidalPrices);
+
+            const list = await requestHelper.get("/model/list.json", adminToken);
+            const listed = list.body.list.find((m: any) => m.id === modelId);
+            expect(listed.prices).toEqual(tidalPrices);
+        });
+
+        it("should update a tidal model back to flat", async () => {
+            const createResponse = await requestHelper.post(
+                "/model/create.json",
+                {
+                    ...modelFixtures.createRandomModel(openaiVendorId, "tidal-to-flat"),
+                    prices: tidalPrices,
+                },
+                adminToken,
+            );
+            const modelId = createResponse.body.id;
+
+            const response = await requestHelper.put(
+                `/model/${modelId}`,
+                {
+                    ...toModelRequest(createResponse.body),
+                    prices: { strategy: "flat", price_config: { input: 1, output: 2 } },
+                },
+                adminToken,
+            );
+
+            expect(response.status).toBe(200);
+            expect(response.body.prices).toEqual({ strategy: "flat", price_config: { input: 1, output: 2 } });
+        });
+    });
+
     describe("DELETE /model/:id", () => {
         it("should delete a model and allow its vendor to be deleted", async () => {
             const vendorResponse = await requestHelper.post(

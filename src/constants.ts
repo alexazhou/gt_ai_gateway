@@ -70,6 +70,13 @@ export enum ModelRoutingMode {
     FIRST_AVAILABLE = "first_available",
 }
 
+export enum PricingStrategy {
+    // 固定价（默认）：price_config 直接是费率卡
+    FLAT = "flat",
+    // 潮汐计价：price_config 为时段列表，按序匹配，命中即用该时段费率，未命中免费
+    TIDAL = "tidal",
+}
+
 export const UPSTREAM_FAILURE_COOLDOWN_MS = 30_000;
 
 export const PRICE_UNIT_TOKENS = 1_000_000;

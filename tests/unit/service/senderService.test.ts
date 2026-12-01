@@ -7,6 +7,7 @@
 
 import { describe, it, expect } from "vitest";
 import senderService from "../../../src/service/senderService";
+import { SgModel } from "../../../src/model/sgModel";
 import usageUtils from "../../../src/util/protocolUtil/usageUtil";
 import protocolUtils from "../../../src/util/protocolUtil/protocolUtil";
 import { ConverterFactory } from "../../../src/util/protocolConverter/ConverterFactory";
@@ -206,7 +207,7 @@ describe("serializeStoredUsage", () => {
         });
 
         const cost = usageUtils.calculateCost(
-            { prices: { input: 0.002, cache_read: 0.0002, output: 0.01 } } as any,
+            new SgModel({ prices: { input: 0.002, cache_read: 0.0002, output: 0.01 } }),
             normalized!.promptTokens,
             normalized!.outputTokens,
             normalized!.cacheReadTokens,

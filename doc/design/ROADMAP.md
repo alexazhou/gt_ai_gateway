@@ -110,6 +110,7 @@
 - **事务原子性**：`adjustBalance` 两步写操作拆分后的事务保障
 - **非目标**：不改业务行为、不引入新功能；statsController 的 raw SQL 聚合重构与前端联动，另立专项
 - **管理权限对齐**：引入「系统管理员」（root，或归属 main 租户的 admin），二者管理权限完全等价（租户管理 / 跨租户视角 / 多租户开关）；root 的调用权限 / 无限余额等身份性能力不下放，并移除原有的 root 规则旁路（规则对所有用户一视同仁）；判定统一收敛到 `TenantScope.isSystemAdmin`，并补齐 `/config.json` 写入与 `/client-config/*` 的 main 视角校验
+- **定价策略（潮汐计价起步，已完成）**：模型 `prices` 由单一固定费率扩展为「`strategy` + `price_config`」二键结构（对齐 `routing_mode + routing_config` 先例）；首期落地潮汐计价——时段列表按序匹配（星期 / `HH:mm` 当日时段不跨午夜 / 服务器本地时区 / 未命中免费），免费判定与计费均按请求发起时刻，activity 附命中时段名；存量 flat 数据读时归一、写侧兼容。详见 [2026-09-18-pricing-strategy](./2026-09-18-pricing-strategy/)
 
 ### V1.10: 测试与诊断增强 (进行中)
 
@@ -139,4 +140,5 @@
 - [测试请求多模态设计](./2026-10-20-multimodal-test-request/step1_product.md) — 测试对话框文本 / 图片切换（已实现 2026-11-16，#285）
 - [设计文档规范](./设计文档规范.md) — 设计与文档命名规范
 - [main 租户 admin 与 root 管理权限对齐](./2026-09-16-main-admin-root-parity/step1_product.md) — 系统管理员定义与能力等价
+- [定价策略（潮汐计价起步）](./2026-09-18-pricing-strategy/) — [产品](./2026-09-18-pricing-strategy/step1_product.md) / [技术](./2026-09-18-pricing-strategy/step2_technical.md) / [任务](./2026-09-18-pricing-strategy/step3_tasks.md)
 - [发布流程](../tech/release_process.md) — 新版本发布流程

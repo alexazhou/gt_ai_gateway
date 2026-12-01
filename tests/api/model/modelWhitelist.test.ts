@@ -144,7 +144,10 @@ describe("P1-09 PUT /model/:id 字段白名单", () => {
         expect(response.status).toBe(200);
         expect(response.body.name).toBe("whitelisted-updates");
         expect(Boolean(response.body.enable), "enable 应为 falsy（各驱动可能回 0 / false）").toBe(false);
-        expect(response.body.prices).toEqual({ input: 1.5, output: 2.5 });
+        expect(response.body.prices).toEqual({
+            strategy: "flat",
+            price_config: { input: 1.5, output: 2.5 },
+        });
 
         const row = await readModelRow(model.id);
         expect(row.name).toBe("whitelisted-updates");

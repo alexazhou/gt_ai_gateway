@@ -169,6 +169,9 @@ import type {
     ModelRoutingMode,
     ModelRoutingConfig,
     ModelUpstreamFormValue,
+    PricingStrategy,
+    RateCard,
+    TidalWindow,
 } from '@/types/model';
 import { notifyError, notifyRequestError, notifySuccess } from '@/utils/requestFeedback';
 import PriceConfig from './PriceConfig.vue';
@@ -210,9 +213,8 @@ const formState = reactive({
     enable: true,
     cross_tenant: false,
     prices: {
-        input: undefined as number | undefined,
-        output: undefined as number | undefined,
-        cache_read: undefined as number | undefined,
+        strategy: 'flat' as PricingStrategy,
+        price_config: {} as RateCard,
     } as ModelPrices,
 });
 
@@ -236,6 +238,37 @@ function handleRoutingModeChange() {
         ?? createUpstream();
     upstream.enabled = true;
     formState.upstreams = [upstream];
+}
+
+// 当前表单中的潮汐时段（非 tidal 或未配置时为空数组）
+function getFormWindows(): TidalWindow[] {
+    const config = formState.prices.price_config;
+    return config && 'windows' in config ? config.windows ?? [] : [];
+}
+
+// 当前表单中的固定费率卡（tidal 时为空对象）
+function getFormRateCard(): RateCard {
+    const config = formState.prices.price_config;
+    return config && !('windows' in config) ? config : {};
+}
+
+// 组装提交用的二键价格结构（strategy + price_config）
+function buildPricesPayload(): ModelPrices {
+    if (formState.prices.strategy === 'tidal') {
+        return {
+            strategy: 'tidal',
+            price_config: { windows: getFormWindows() },
+        };
+    }
+    const rateCard = getFormRateCard();
+    return {
+        strategy: 'flat',
+        price_config: {
+            input: rateCard.input ?? undefined,
+            output: rateCard.output ?? undefined,
+            cache_read: rateCard.cache_read ?? undefined,
+        },
+    };
 }
 
 function openCreate() {
@@ -275,9 +308,8 @@ function openModel(model: Model, mode: 'edit' | 'view') {
     formState.cross_tenant = Boolean(model.cross_tenant);
     formState.failoverEnabled = model.routing_config.failover?.enabled ?? true;
     formState.prices = {
-        input: model.prices?.input ?? undefined,
-        output: model.prices?.output ?? undefined,
-        cache_read: model.prices?.cache_read ?? undefined,
+        strategy: model.prices?.strategy ?? 'flat',
+        price_config: model.prices?.price_config ?? {},
     };
     getConfig().then(config => {
         moduleBillingEnabled.value = config.module_billing_enabled === 'true';
@@ -302,6 +334,18 @@ async function handleOk() {
             notifyError('固定上游模式只能启用一个上游');
             return;
         }
+        if (formState.prices.strategy === 'tidal') {
+            const windows = getFormWindows();
+            if (windows.length === 0) {
+                notifyError('潮汐计价至少需要一个时段');
+                return;
+            }
+            // 与时段卡片「编辑态 → 查看态」的校验同规则：名称必填
+            if (windows.some(window => !window.name?.trim())) {
+                notifyError('潮汐计价的每个时段需填写名称');
+                return;
+            }
+        }
 
         loading.value = true;
         const routingConfig: ModelRoutingConfig = {
@@ -321,11 +365,7 @@ async function handleOk() {
             cross_tenant: formState.cross_tenant,
             routing_mode: formState.routing_mode,
             routing_config: routingConfig,
-            prices: {
-                input: formState.prices.input ?? undefined,
-                output: formState.prices.output ?? undefined,
-                cache_read: formState.prices.cache_read ?? undefined,
-            },
+            prices: buildPricesPayload(),
         };
 
         if (isEdit.value) {
@@ -354,9 +394,8 @@ function resetForm() {
     formState.enable = true;
     formState.cross_tenant = false;
     formState.prices = {
-        input: undefined,
-        output: undefined,
-        cache_read: undefined,
+        strategy: 'flat',
+        price_config: {},
     };
 }
 

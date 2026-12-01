@@ -5,16 +5,18 @@ import billingUtils from "./billingUtil";
 
 export type Dict = Record<string, unknown>;
 
+// at 为请求发起时刻（潮汐计价按该时刻匹配时段费率；为空取当前时间；flat 忽略）
 export function calculateCost(
     model: SgModel,
     promptTokens: number,
     outputTokens: number,
     cacheReadTokens: number = 0,
+    at?: Date | null,
 ): number {
-    const prices = model.prices || {};
-    const inputPrice = prices.input ?? 0;
-    const cacheReadPrice = prices.cache_read ?? 0;
-    const outputPrice = prices.output ?? 0;
+    const rates = model.getPricingConfig().resolveRates(at);
+    const inputPrice = rates.input ?? 0;
+    const cacheReadPrice = rates.cache_read ?? 0;
+    const outputPrice = rates.output ?? 0;
 
     const normalPromptTokens = Math.max(0, promptTokens - cacheReadTokens);
     // 价格单位为每百万（PRICE_UNIT_TOKENS）token；结果取整到最小扣减单位（0.000001 元）的整数倍
